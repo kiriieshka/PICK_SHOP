@@ -60,7 +60,7 @@ async def process_yookassa_event(payload):
                 "✅ Оплата прошла успешно!\n\n"
                 "💻 Электронная версия оплачена.\n\n"
                 f"🔑 Ваш ключ доступа:\n<code>{code}</code>\n\n"
-                "Откройте игровой бот, отправьте /start "
+                "Откройте игровой бот - @priduroc_pik_bot, отправьте /start "
                 "и введите этот 10-значный код.",
                 parse_mode="HTML",
             )
