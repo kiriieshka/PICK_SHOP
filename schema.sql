@@ -28,3 +28,24 @@ CREATE TABLE IF NOT EXISTS activated_users (
     telegram_id BIGINT PRIMARY KEY,
     activated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+
+-- Free subscriber materials (isolated from orders and keys).
+CREATE TABLE IF NOT EXISTS pick_shop_bonus (
+        bot_id BIGINT NOT NULL,
+        chat_id BIGINT NOT NULL,
+        file_id TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        invite_link TEXT NOT NULL,
+        version BIGINT NOT NULL,
+        PRIMARY KEY (bot_id, chat_id)
+    );
+
+CREATE TABLE IF NOT EXISTS pick_shop_bonus_recipients (
+        bot_id BIGINT NOT NULL,
+        chat_id BIGINT NOT NULL,
+        user_id BIGINT NOT NULL,
+        requested INTEGER NOT NULL DEFAULT 0,
+        last_version BIGINT NOT NULL DEFAULT 0,
+        PRIMARY KEY (bot_id, chat_id, user_id)
+    );

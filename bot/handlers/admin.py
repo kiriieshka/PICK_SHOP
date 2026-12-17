@@ -18,10 +18,13 @@ async def admin(message: Message):
     if not is_admin(message.from_user.id):
         await message.answer("Нет доступа.")
         return
+    if message.chat.type != "private":
+        await message.answer("Открой /admin в личном чате с ботом.")
+        return
 
     await message.answer(
         "👨‍💼 АДМИН-ПАНЕЛЬ\n\n"
-        "Здесь можно бесплатно создать ключ доступа для теста, себя или друга.",
+        "Выбери действие: создать ключ доступа или загрузить полезный файл для подписчиков.",
         reply_markup=admin_menu(),
     )
 
@@ -30,6 +33,9 @@ async def admin(message: Message):
 async def generate(c: CallbackQuery):
     if not is_admin(c.from_user.id):
         await c.answer("Нет доступа.", show_alert=True)
+        return
+    if not isinstance(c.message, Message) or c.message.chat.type != "private":
+        await c.answer("Открой /admin в личном чате с ботом.", show_alert=True)
         return
 
     codes = await generate_keys(1)

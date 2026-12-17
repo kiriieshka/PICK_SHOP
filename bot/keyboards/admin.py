@@ -6,5 +6,9 @@ def admin_menu():
         [InlineKeyboardButton(
             text="🔑 Сгенерировать ключ",
             callback_data="admin:generate",
-        )]
+        )],
+        [InlineKeyboardButton(
+            text="📎 Загрузить файл",
+            callback_data="admin:bonus_upload",
+        )],
     ])

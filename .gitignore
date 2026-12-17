@@ -6,3 +6,6 @@ __pycache__/
 .env
 .env.*
 data/*.json
+
+data/*.sqlite3
+data/*.sqlite3-*

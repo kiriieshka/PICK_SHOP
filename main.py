@@ -1,11 +1,14 @@
 import asyncio
+import logging
 from aiogram import Bot, Dispatcher
 from fastapi import FastAPI
 import uvicorn
 
-from config import BOT_TOKEN
+from config import BOT_TOKEN, BONUS_CHAT_ID
 from bot.database.db import init_db, close_db
-from bot.handlers import start, shop, order, admin
+from bot.handlers import start, shop, order, admin, bonus
+from bot.database.bonus import init_bonus
+from aiogram.fsm.storage.memory import SimpleEventIsolation
 from bot.services.yookassa_service import validate_config
 
 app = FastAPI(title="Basketball Shop Bot")
@@ -29,11 +32,17 @@ async def run_bot():
         raise RuntimeError("BOT_TOKEN is not set")
     validate_config()
     await init_db()
+    if BONUS_CHAT_ID:
+        try:
+            await init_bonus()
+        except Exception:
+            # Keep the existing shop available if bonus table creation fails.
+            logging.getLogger(__name__).exception("Bonus storage initialization failed")
     bot = Bot(BOT_TOKEN)
-    dp = Dispatcher()
-    dp.include_routers(start.router, shop.router, order.router, admin.router)
+    dp = Dispatcher(events_isolation=SimpleEventIsolation())
+    dp.include_routers(bonus.router, start.router, shop.router, admin.router, order.router)
     try:
-        await dp.start_polling(bot)
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         await bot.session.close()
         await close_db()
