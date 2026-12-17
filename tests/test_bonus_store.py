@@ -55,3 +55,11 @@ class BonusStoreTests(unittest.IsolatedAsyncioTestCase):
         row = await bonus.get_recipient(1, -1001, 24)
         self.assertEqual((row["requested"], row["last_version"]), (0, 1))
         self.assertIsNone(await bonus.get_recipient(2, -1001, 23))
+
+    async def test_copy_reference_persists_without_schema_change(self):
+        from bot.services.bonus_payload import copy_reference
+        ref = copy_reference(12345, 99)
+        await bonus.save_bonus(1, -1001, "old-file", "old", "link")
+        await bonus.save_bonus(1, -1001, ref, "Оформленное сообщение", "link")
+        row = await bonus.get_bonus(1, -1001)
+        self.assertEqual((row["file_id"], row["version"], row["invite_link"]), (ref, 2, "link"))

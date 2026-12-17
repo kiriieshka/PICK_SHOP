@@ -15,6 +15,7 @@ from aiogram.types import (
 from config import ADMIN_IDS, BONUS_CHAT_ID
 from bot.database import bonus as store
 from bot.keyboards.admin import admin_menu
+from bot.services.bonus_payload import copy_reference, send_payload
 
 router = Router(name="subscriber_bonus")
 log = logging.getLogger(__name__)
@@ -103,12 +104,13 @@ async def upload_prompt(c: CallbackQuery, state: FSMContext, bot: Bot):
     current_info = ""
     if current:
         current_info = (
-            f"\n\nТекущий файл: {current['file_name']}\n"
+            f"\n\nТекущий материал: {current['file_name']}\n"
             f"Ссылка для новых подписчиков: {current['invite_link']}"
         )
     await c.message.answer(
-        "📎 Пришли файл именно как документ (PDF, ZIP, DOCX и т. п.).\n"
-        "Новый файл заменит предыдущий для последующих выдач." + current_info,
+        "📎 Пришли файл или перешли одно готовое сообщение целиком.\n"
+        "Текст, PDF, изображения, таблицы и оформление будут скопированы средствами Telegram.\n"
+        "Новый материал заменит предыдущий для последующих выдач." + current_info,
         reply_markup=upload_cancel_menu(),
     )
 
@@ -134,17 +136,50 @@ async def upload_cancel_message(message: Message, state: FSMContext):
         await message.answer("Загрузка отменена.", reply_markup=admin_menu())
 
 
-@router.message(BonusUpload.document, F.chat.type == "private", F.document)
-async def upload_document(message: Message, state: FSMContext, bot: Bot):
-    if message.from_user.id not in ADMIN_IDS:
+async def upload_message(message: Message, state: FSMContext, bot: Bot):
+    if not message.from_user or message.from_user.id not in ADMIN_IDS:
         await state.clear()
         await message.answer("Нет доступа.")
         return
+    if message.media_group_id:
+        await message.answer(
+            "Нужно одно готовое сообщение, а не альбом или несколько отдельных сообщений.",
+            reply_markup=upload_cancel_menu(),
+        )
+        return
+    if message.has_protected_content:
+        await message.answer(
+            "Telegram запрещает копировать это сообщение. Пришли разрешённый материал.",
+            reply_markup=upload_cancel_menu(),
+        )
+        return
+    if message.text and message.text.lstrip().startswith("/"):
+        await message.answer(
+            "Перешли готовое сообщение или нажми «Отмена».",
+            reply_markup=upload_cancel_menu(),
+        )
+        return
+
+    file_name = (
+        message.document.file_name or "Документ"
+        if message.document else "Оформленное сообщение"
+    )
     try:
         async with _upload_lock:
             chat_id = await checked_target(bot)
             current = await store.get_bonus(bot.id, chat_id)
             link = current["invite_link"] if current else None
+
+            # Copy the whole received message back to the admin first.
+            # This acts as a visual preview and a bot-owned reusable source.
+            # No parsing of rich-message internals or caption override.
+            preview = await bot.copy_message(
+                chat_id=message.chat.id,
+                from_chat_id=message.chat.id,
+                message_id=message.message_id,
+            )
+            payload = copy_reference(message.chat.id, preview.message_id)
+
             if not link:
                 invite = await bot.create_chat_invite_link(
                     chat_id=chat_id, name="PICK_SHOP: бонус",
@@ -152,32 +187,32 @@ async def upload_document(message: Message, state: FSMContext, bot: Bot):
                 )
                 link = invite.invite_link
 
-            await store.save_bonus(
-                bot.id, chat_id, message.document.file_id,
-                message.document.file_name or "Файл", link,
-            )
+            await store.save_bonus(bot.id, chat_id, payload, file_name, link)
     except Exception:
-        log.exception("Failed to save bonus document")
+        log.exception("Failed to save bonus message")
         await message.answer(
-            "Не удалось сохранить файл. Проверь права бота и настройки базы, "
-            "затем отправь документ повторно или нажми «Отмена».",
+            "Не удалось скопировать и сохранить сообщение. "
+            "Проверь, что Telegram разрешает его копировать, и настройки канала/базы. "
+            "Предыдущий материал не заменён. Можно повторить загрузку или нажать «Отмена».",
             reply_markup=upload_cancel_menu(),
         )
         return
 
     await state.clear()
     await message.answer(
-        f"✅ Файл сохранён: {message.document.file_name or 'Файл'}\n\n"
+        f"✅ Материал сохранён: {file_name}\n\n"
+        "Сообщение выше — образец выдачи подписчикам. "
+        "Не удаляй его из чата с ботом: это источник для копирования.\n\n"
         "Ссылка для автоматической выдачи новым подписчикам:\n"
         f"{link}\n\n"
-        "Пользователь подаёт заявку — бот отправляет файл в ЛС и принимает заявку. "
-        "Старые подписчики могут написать /file в личном чате с ботом.",
+        "Пользователь подаёт заявку — бот отправляет сохранённое сообщение в ЛС "
+        "и принимает заявку. Старые подписчики могут написать /file в личном чате с ботом.",
         reply_markup=admin_menu(),
     )
 
 
 async def deliver(bot, chat_id, user_id, private_chat_id, automatic=True):
-    """Send only the latest document and suppress duplicate automatic sends."""
+    """Send the latest stored message or legacy document, without automatic duplicates."""
     lock = _send_locks[hash((bot.id, chat_id, user_id)) % len(_send_locks)]
     async with lock:
         current = await store.get_bonus(bot.id, chat_id)
@@ -188,10 +223,7 @@ async def deliver(bot, chat_id, user_id, private_chat_id, automatic=True):
             return True
 
         try:
-            await bot.send_document(
-                chat_id=private_chat_id, document=current["file_id"],
-                caption="🏀 Твой полезный материал от BASKETBALL CHALLENGE!",
-            )
+            await send_payload(bot, private_chat_id, current["file_id"])
         except TelegramAPIError as exc:
             log.warning("Bonus delivery failed for user %s: %s", user_id, type(exc).__name__)
             return False
@@ -269,11 +301,10 @@ async def renew_link(message: Message, bot: Bot):
         await message.answer("Не удалось создать новую ссылку. Проверь настройки и права бота.")
 
 
-@router.message(BonusUpload.document, F.chat.type == "private")
-async def prompt_for_document(message: Message):
-    await message.answer(
-        "Пришли документ или нажми «Отмена».", reply_markup=upload_cancel_menu(),
-    )
+# Register the state catch-all after command handlers. It accepts rich
+# messages even when the installed aiogram version does not expose a
+# dedicated rich_message content filter; copyMessage needs only the IDs.
+router.message.register(upload_message, BonusUpload.document, F.chat.type == "private")
 
 
 @router.chat_join_request()
