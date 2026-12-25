@@ -26,4 +26,4 @@ DB_ENABLED = os.getenv("DB_ENABLED", "false").lower() in {"1", "true", "yes", "o
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 # Target channel or group for the free subscriber file.
-BONUS_CHAT_ID = = os.getenv("BONUS_CHAT_ID", "").strip()
+BONUS_CHAT_ID = os.getenv("BONUS_CHAT_ID", "").strip()
