@@ -218,7 +218,20 @@ async def deliver(bot, chat_id, user_id, private_chat_id, automatic=True, prompt
             return True
         missing = {}
         for cid, ref in chats.items():
-            if not is_member(await bot.get_chat_member(cid, user_id)):
+            try:
+                member = await bot.get_chat_member(cid, user_id)
+            except TelegramAPIError as exc:
+                log.error("BONUS: channel=%s id=%s getChatMember failed: %s", ref, cid, exc)
+                if prompt is not None:
+                    if user_id in ADMIN_IDS:
+                        await prompt.answer(
+                            f"Ошибка проверки {escape(ref)} ({cid}): {escape(str(exc))}. "
+                            "Проверь права бота через /bonus_check."
+                        )
+                    else:
+                        await prompt.answer("Бот временно не может проверить подписку. Попробуй позже.")
+                return False
+            if not is_member(member):
                 missing[cid] = ref
         if missing:
             if prompt:
@@ -261,6 +274,31 @@ async def get_file(message: Message, bot: Bot, user_id: int):
     except Exception:
         log.exception("Failed to check bonus subscription")
         await message.answer("Не удалось проверить подписку. Попробуй позже.")
+
+
+@router.message(F.chat.type == "private", Command("bonus_check"))
+async def check_channels(message: Message, bot: Bot):
+    if message.from_user.id not in ADMIN_IDS:
+        await message.answer("Нет доступа.")
+        return
+    refs = channels()
+    if not refs:
+        await message.answer("BONUS_CHAT_ID пуст.")
+        return
+    for i, ref in enumerate(refs):
+        try:
+            cid = await resolve(bot, ref)
+            own = await bot.get_chat_member(cid, bot.id)
+            if own.status != "administrator":
+                result = "❌ Бот не администратор. Назначь его администратором канала."
+            else:
+                await bot.get_chat_member(cid, message.from_user.id)
+                result = "✅ Проверка участников доступна."
+                if i == 0 and not getattr(own, "can_invite_users", False):
+                    result += " Для заявок разреши боту приглашать пользователей."
+        except TelegramAPIError as exc:
+            result = "❌ " + escape(str(exc))
+        await message.answer(f"{escape(ref)} — {result}")
 
 
 @router.message(F.chat.type == "private", Command("bonus_new_link"))
