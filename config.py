@@ -27,7 +27,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 # Target channel or group for the free subscriber file.
 BONUS_CHAT_ID = = {
-    int(chat_id.strip())
-    for chat_id in os.getenv("BONUS_CHAT_ID", "").split(",")
-    if chat_id.strip()
+    chat.strip()
+    for chat in os.getenv("BONUS_CHAT_ID", "").split(",")
+    if chat.strip()
 }
