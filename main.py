@@ -6,8 +6,9 @@ import uvicorn
 
 from config import BOT_TOKEN, BONUS_CHAT_ID
 from bot.database.db import init_db, close_db
-from bot.handlers import start, shop, order, admin, bonus
+from bot.handlers import start, shop, order, admin, bonus, stats
 from bot.database.bonus import init_bonus
+from bot.database.stats import init_stats
 from aiogram.fsm.storage.memory import SimpleEventIsolation
 from bot.services.yookassa_service import validate_config
 
@@ -40,7 +41,14 @@ async def run_bot():
             logging.getLogger(__name__).exception("Bonus storage initialization failed")
     bot = Bot(BOT_TOKEN)
     dp = Dispatcher(events_isolation=SimpleEventIsolation())
-    dp.include_routers(bonus.router, start.router, shop.router, admin.router, order.router)
+    try:
+        await init_stats()
+    except Exception:
+        logging.exception("Statistics initialization failed")
+    else:
+        dp.message.outer_middleware(stats.track)
+        dp.callback_query.outer_middleware(stats.track)
+    dp.include_routers(stats.router, bonus.router, start.router, shop.router, admin.router, order.router)
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
