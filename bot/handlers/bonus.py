@@ -14,7 +14,7 @@ from aiogram.types import (
 )
 
 from config import ADMIN_IDS, BONUS_CHAT_ID
-from bot.database import bonus as store
+from bot.database import bonus as store, stats
 from bot.keyboards.admin import admin_menu
 from bot.services.bonus_payload import copy_reference, send_payload
 
@@ -74,11 +74,24 @@ async def checked_target(bot: Bot):
     return primary
 
 
+async def extra_link(bot, cid):
+    try:
+        async with _upload_lock:
+            url = await stats.link(bot.id, cid)
+            if not url:
+                url = await new_link(bot, cid)
+                await stats.save_link(bot.id, cid, url)
+            return url
+    except Exception:
+        log.exception("No tracked link for %s, using ordinary link", cid)
+        return None
+
+
 async def receive_menu(bot, missing, primary, link):
     rows = []
     for cid, ref in missing.items():
         label = ref
-        url = link if cid == primary else None
+        url = link if cid == primary else await extra_link(bot, cid)
         if ref.startswith("@"):
             url = url or "https://t.me/" + ref[1:]
         else:
@@ -246,6 +259,7 @@ async def deliver(bot, chat_id, user_id, private_chat_id, automatic=True, prompt
             if prompt:
                 await prompt.answer("Не удалось отправить файл. Попробуй /file позже.")
             return False
+        await stats.activity(bot.id, user_id, delivered=True)
         await store.mark_delivered(bot.id, chat_id, user_id, current["version"])
         return True
 
@@ -285,7 +299,7 @@ async def check_channels(message: Message, bot: Bot):
     if not refs:
         await message.answer("BONUS_CHAT_ID пуст.")
         return
-    for i, ref in enumerate(refs):
+    for ref in refs:
         try:
             cid = await resolve(bot, ref)
             own = await bot.get_chat_member(cid, bot.id)
@@ -294,8 +308,8 @@ async def check_channels(message: Message, bot: Bot):
             else:
                 await bot.get_chat_member(cid, message.from_user.id)
                 result = "✅ Проверка участников доступна."
-                if i == 0 and not getattr(own, "can_invite_users", False):
-                    result += " Для заявок разреши боту приглашать пользователей."
+                if not getattr(own, "can_invite_users", False):
+                    result += " Для статистики разреши боту приглашать пользователей."
         except TelegramAPIError as exc:
             result = "❌ " + escape(str(exc))
         await message.answer(f"{escape(ref)} — {result}")
@@ -335,7 +349,18 @@ async def on_join_request(event: ChatJoinRequest, bot: Bot):
         return
     try:
         primary = await target_id(bot)
-        if primary is None or event.chat.id != primary:
+        if primary is None:
+            return
+        if event.chat.id != primary:
+            cid = event.chat.id
+            if cid not in await targets(bot) or await stats.link(bot.id, cid) != event.invite_link.invite_link:
+                return
+            uid = event.from_user.id
+            if await bot.approve_chat_join_request(chat_id=cid, user_id=uid):
+                await stats.membership(bot.id, cid, uid, True)
+                recipient = await store.get_recipient(bot.id, primary, uid)
+                if recipient and recipient["requested"]:
+                    await deliver(bot, primary, uid, uid)
             return
         current = await store.get_bonus(bot.id, primary)
         if not current or event.invite_link.invite_link != current["invite_link"]:
@@ -355,8 +380,9 @@ async def on_join_request(event: ChatJoinRequest, bot: Bot):
             )
         except Exception:
             log.exception("Could not prepare bonus reminder")
-        await bot.approve_chat_join_request(chat_id=primary, user_id=uid)
-        await deliver(bot, primary, uid, uid)
+        if await bot.approve_chat_join_request(chat_id=primary, user_id=uid):
+            await stats.membership(bot.id, primary, uid, True)
+            await deliver(bot, primary, uid, uid)
     except Exception:
         log.exception("Failed to process bonus join request")
 
@@ -365,7 +391,7 @@ async def on_join_request(event: ChatJoinRequest, bot: Bot):
 async def on_join(event: ChatMemberUpdated, bot: Bot):
     if not channels() or event.new_chat_member.user.is_bot:
         return
-    if is_member(event.old_chat_member) or not is_member(event.new_chat_member):
+    if is_member(event.old_chat_member) == is_member(event.new_chat_member):
         return
     try:
         chats = await targets(bot)
@@ -373,6 +399,21 @@ async def on_join(event: ChatMemberUpdated, bot: Bot):
             return
         primary = next(iter(chats))
         uid = event.new_chat_member.user.id
+        cid = event.chat.id
+        if not is_member(event.new_chat_member):
+            await stats.membership(bot.id, cid, uid, False)
+            return
+        if event.invite_link:
+            try:
+                if cid == primary:
+                    current = await store.get_bonus(bot.id, primary)
+                    expected = current and current["invite_link"]
+                else:
+                    expected = await stats.link(bot.id, cid)
+                if expected and event.invite_link.invite_link == expected:
+                    await stats.membership(bot.id, cid, uid, True, event.date)
+            except Exception:
+                log.exception("Could not match invite link")
         recipient = await store.get_recipient(bot.id, primary, uid)
         if recipient and recipient["requested"]:
             await deliver(bot, primary, uid, uid)
